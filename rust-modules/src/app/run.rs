@@ -1503,7 +1503,9 @@ pub(crate) unsafe fn playback_tick(app: &mut App, fr: &mut Frame) {
         // show has another episode queued and the Next episode preference is not Off, else leave
         // the player (back to the detail page or home, whichever is behind), instead of freezing
         // on the last frame.
-        if playback_may_run(app) && super::bridge::player(&app.pages).is_some() && crate::player::ended() {
+        let failed_intro = app.player.session.cinema.is_some()
+            && crate::player::state(&app.player.session) == crate::player::PlaybackState::Error;
+        if playback_may_run(app) && super::bridge::player(&app.pages).is_some() && (crate::player::ended() || failed_intro) {
             let handed_off_to_up_next = finish_playback(&mut app.player.session,
                 &mut app.adapters.player,
                 &mut app.refresh_hubs_at,

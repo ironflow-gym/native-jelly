@@ -98,7 +98,7 @@ fn cinema_intros_keep_provider_order_and_fail_open() {
     let server = Rendezvous::start(&[], |path| {
         if path == format!("/Items/{}/Intros", guid(1)) {
             serde_json::json!({"Items": [
-                {"Id": guid(4)}, {"Id": ""}, {"Id": guid(1)}, {"Id": guid(3)}
+                {"Id": guid(4), "Name": "Welcome", "MediaSources": [{"Id": guid(5)}]}, {"Id": ""}, {"Id": guid(1)}, {"Id": guid(3)}
             ]}).to_string()
         } else if path == format!("/Items/{}/Intros", guid(2)) {
             r#"{"Items":[]}"#.into()
@@ -111,7 +111,11 @@ fn cinema_intros_keep_provider_order_and_fail_open() {
     let key = |n| ids::rating_key(&guid(n));
     assert!(jf.cinema_intros("").is_empty());
     assert!(server.seen().is_empty());
-    assert_eq!(jf.cinema_intros(&key(1)), [key(4), key(3)]);
+    let clips = jf.cinema_intros(&key(1));
+    assert_eq!(clips.iter().map(|c| c.rk.clone()).collect::<Vec<_>>(), [key(4), key(3)]);
+    assert_eq!(clips[0].title, "Welcome");
+    assert!(clips[0].part.contains(&guid(5)));
+    assert!(clips[1].part.is_empty());
     assert!(jf.cinema_intros(&key(2)).is_empty());
     assert!(jf.cinema_intros(&key(3)).is_empty());
     assert_eq!(server.seen().len(), 3);

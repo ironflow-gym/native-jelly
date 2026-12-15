@@ -88,7 +88,17 @@ pub(crate) enum StartRefusal {
     ReleaseTimeout,
 }
 
+/// The feature and its choices survive the clips. Frame publications share the immutable data.
+#[derive(Clone)]
+pub(crate) struct Cinema {
+    pub(crate) movie: std::sync::Arc<PmsMovie>,
+    pub(crate) tracks: Option<crate::metadata::TrackChoice>,
+    pub(crate) clips: std::sync::Arc<[PmsMovie]>,
+    pub(crate) index: usize,
+}
+
 pub(crate) struct PlaybackSession {
+    pub(crate) cinema: Option<Cinema>,
     /// Frozen for one logical playback, including its retries and track changes.
     direct_play_mode: DirectPlayMode,
     /// This playback was refused by the cached device sandbox preflight. No Engine exists.
@@ -432,6 +442,7 @@ impl PlaybackSession {
     /// Nothing playing: what the module holds before the first play, and the value the static is
     /// born as. Every String empty, every id 0 or `UNSET`, both HUD buffers NUL.
     pub(crate) const IDLE: PlaybackSession = PlaybackSession {
+        cinema: None,
         direct_play_mode: DirectPlayMode::Auto,
         jail_load_blocked: false,
         native_start_refused: None,
@@ -511,6 +522,7 @@ impl PlaybackSession {
     /// it or silently dropping it.
     pub(crate) fn publication(&self) -> PlaybackSession {
         let PlaybackSession {
+            cinema,
             direct_play_mode,
             jail_load_blocked,
             native_start_refused,
@@ -571,6 +583,7 @@ impl PlaybackSession {
             open_recovery,
         } = self;
         PlaybackSession {
+            cinema: cinema.clone(),
             direct_play_mode: *direct_play_mode,
             jail_load_blocked: *jail_load_blocked,
             native_start_refused: *native_start_refused,
@@ -6601,6 +6614,10 @@ fn request_play_inner(
     // until `apply_plan` replaces it, which is what lets a still-running playback keep answering
     // for itself while the next one resolves.
     { let s = &mut *ps; {
+        // A replacement play cannot inherit an interrupted pre-show.
+        if s.cinema.as_ref().is_some_and(|c| c.movie.sid != sid || c.clips.get(c.index).map(|clip| &clip.rk) != Some(rk)) {
+            s.cinema = None;
+        }
         s.request = Some(request.clone());
         s.requested_resume_ns = resume_ns;
         // SAFETY: `s.title`/`s.ctxline` are exactly the fixed C buffers `set_c` is given the length
@@ -7214,6 +7231,7 @@ fn apply_plan(ps: &mut PlaybackSession, meta: &mut crate::stores::metadata::Meta
         let now_ms = s.now_ms;
         let preview = request.as_ref().is_some_and(|r| r.preview);
         *s = PlaybackSession {
+            cinema: s.cinema.take(),
             direct_play_mode: plan.direct_play_mode,
             jail_load_blocked: false,
             native_start_refused: None,

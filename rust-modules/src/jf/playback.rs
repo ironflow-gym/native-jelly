@@ -1299,7 +1299,7 @@ impl Jf<'_> {
 
     /// Cinema Mode clips in provider order. A failed lookup leaves the feature playable.
     /// Only use a known item key here: optional intros must never trigger a library sweep.
-    pub fn cinema_intros(&self, rk: &str) -> Vec<String> {
+    pub fn cinema_intros(&self, rk: &str) -> Vec<crate::catalog::CinemaIntro> {
         let Some(movie) = ids::guid_of_key(rk) else { return Vec::new(); };
         let Some(result): Option<QueryResult<BaseItemDto>> = self.get(&format!("/Items/{movie}/Intros"))
             else { return Vec::new(); };
@@ -1308,7 +1308,9 @@ impl Jf<'_> {
             if id.len() != 32 || id == movie || id == "00000000000000000000000000000000" {
                 return None;
             }
-            Some(ids::rating_key(&id))
+            let part = item.media_sources.first().filter(|s| !s.id.is_empty())
+                .map(|source| convert::part_key(&id, source)).unwrap_or_default();
+            Some(crate::catalog::CinemaIntro { rk: ids::rating_key(&id), title: item.name, part })
         }).collect()
     }
 
