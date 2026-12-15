@@ -47,6 +47,14 @@
     "value": "Skip the profile list when the app starts.",
     "description": "Settings, account, onboarding or privacy UI: settings.auto_sign_in.detail"
   },
+  "settings.cinema.title": {
+    "value": "Cinema Mode",
+    "description": "Cinema Mode switch in Settings: title"
+  },
+  "settings.cinema.detail": {
+    "value": "Play server intros and trailers before movies.",
+    "description": "Cinema Mode switch in Settings: detail"
+  },
   "settings.trailers.title": {
     "value": "Play trailers automatically",
     "description": "Settings, account, onboarding or privacy UI: settings.trailers.title"
