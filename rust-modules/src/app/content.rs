@@ -30,7 +30,53 @@ pub(super) fn drain_item_menu_requests<R: super::playback::PlaybackResources>(
     }
 }
 
+struct IntroLookup {
+    sid: crate::catalog::ServerId,
+    page: nj_machine::machine::InstanceId,
+    profile: u32,
+    started: u32,
+    result: std::sync::mpsc::Receiver<Vec<crate::catalog_fetch::PmsMovie>>,
+}
+
+fn cinema_eligible(movie: &crate::catalog_fetch::PmsMovie, resume_ns: i64, enabled: bool) -> bool {
+    enabled && resume_ns == 0 && movie.kind == 0 && !movie.rk.is_empty()
+}
+
+#[test]
+fn cinema_requires_an_enabled_fresh_movie_start() {
+    let mut movie = crate::catalog_fetch::PmsMovie { rk: "12".into(), ..Default::default() };
+    assert!(cinema_eligible(&movie, 0, true));
+    assert!(!cinema_eligible(&movie, 0, false));
+    assert!(!cinema_eligible(&movie, 1, true));
+    movie.kind = 3;
+    assert!(!cinema_eligible(&movie, 0, true));
+}
+
+impl IntroLookup {
+    fn begin(app: &App, play: &crate::screens::registry::PlayIntent, resume_ns: i64) -> Option<Self> {
+        let crate::screens::registry::PlayIntent::Movie(m) = play else { return None };
+        if !cinema_eligible(m, resume_ns, crate::catalog::session::peek().cinema_mode) {
+            return None;
+        }
+        let page = app.pages.top_page()?;
+        let sid = crate::route::item_sid(m.sid);
+        let rk = m.rk.clone();
+        let (send, result) = std::sync::mpsc::channel();
+        let profile = crate::catalog::session::current_gen();
+        let started = super::clock::now();
+        nj_base::task::spawn_small("cinema intros", move || {
+            if let Some(client) = crate::catalog::client_for(sid) {
+                let clips = client.cinema_intros(&rk).into_iter().map(|clip| crate::catalog_fetch::PmsMovie {
+                    sid, rk: clip.rk, title: clip.title, part: clip.part, ..Default::default()
+                }).collect();
+                let _ = send.send(clips);
+            }
+        }).then_some(Self { sid, page, profile, started, result })
+    }
+}
+
 struct HeldFeature {
+    intros: Option<IntroLookup>,
     play: crate::screens::registry::PlayIntent,
     resume_ns: i64,
     /// `Some` for a page navigation's own captured spot (BACK returns there); `None` for an
@@ -111,11 +157,12 @@ pub(super) fn hold_feature(
     resume_ns: i64,
     ret: Option<ReturnState<u32, PageMemory>>,
 ) {
-    hold_feature_with(play, resume_ns, ret, None);
+    hold_feature_with(None, play, resume_ns, ret, None);
 }
 
 /// [`hold_feature`] carrying the Detail page's pre-play track choice.
 fn hold_feature_with(
+    intros: Option<IntroLookup>,
     play: crate::screens::registry::PlayIntent,
     resume_ns: i64,
     ret: Option<ReturnState<u32, PageMemory>>,
@@ -123,6 +170,7 @@ fn hold_feature_with(
 ) {
     HELD_FEATURE.with(|slot| {
         *slot.borrow_mut() = Some(HeldFeature {
+            intros,
             play,
             resume_ns,
             ret,
@@ -245,6 +293,34 @@ fn drain_held_feature(app: &mut App) {
     }
     let held = HELD_FEATURE.with(|slot| slot.borrow_mut().take());
     let Some(held) = held else { return };
+    if let Some(lookup) = &held.intros {
+        // Dropping this receiver also discards any late reply after Back or profile change.
+        if mounted || app.pages.has_pending_navigation() || app.pages.top_page() != Some(lookup.page)
+            || crate::catalog::session::current_gen() != lookup.profile { return; }
+        let clips = match lookup.result.try_recv() {
+            Ok(clips) => clips,
+            Err(std::sync::mpsc::TryRecvError::Empty)
+                if super::clock::now().wrapping_sub(lookup.started) < 2000 => {
+                HELD_FEATURE.with(|slot| *slot.borrow_mut() = Some(held));
+                return;
+            }
+            Err(_) => Vec::new(),
+        };
+        if let crate::screens::registry::PlayIntent::Movie(movie) = &held.play {
+            if !clips.is_empty() {
+                let mut movie = movie.clone();
+                movie.sid = lookup.sid;
+                let cinema = crate::route::Cinema {
+                    movie: std::sync::Arc::new(movie), tracks: held.tracks, clips: clips.into(), index: 0,
+                };
+                if super::playback::request_cinema_item(&mut app.player.session, &mut app.bridge, cinema) {
+                    start_playback(&mut app.player.session, &mut app.adapters.player, 0,
+                        super::playback::Origin::Here, held.hud_ms, held.ret, &mut app.pages, &mut app.bridge);
+                }
+                return;
+            }
+        }
+    }
     if !request_play_intent_with(&mut app.player.session, app.bridge.metadata_mut(), &held.play, held.resume_ns, held.tracks) {
         return;
     }
@@ -567,8 +643,10 @@ pub(crate) fn content_requests(app: &mut App, fr: &Frame) {
             ContentReq::Back => bridge::nav_pop_with_return(&mut app.pages, ret),
             ContentReq::Play { play, resume_ns, tracks } => {
                 let mounted = bridge::player(&app.pages).is_some();
-                if !clear_engine_for_play(&mut app.player.session, &mut app.adapters.player, mounted) {
-                    hold_feature_with(play, resume_ns, Some(ret), tracks);
+                HELD_FEATURE.with(|slot| *slot.borrow_mut() = None);
+                let intros = IntroLookup::begin(app, &play, resume_ns);
+                if !clear_engine_for_play(&mut app.player.session, &mut app.adapters.player, mounted) || intros.is_some() {
+                    hold_feature_with(intros, play, resume_ns, Some(ret), tracks);
                     continue;
                 }
                 // The PAGE decided which item; the LOOP performs the request, because

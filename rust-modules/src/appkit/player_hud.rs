@@ -649,6 +649,7 @@ impl Controls {
             restart: visible && restart }
     }
     fn live(ps: &crate::route::PlaybackSession) -> Self {
+        if ps.cinema.is_some() { return Self::for_item(true, false, true, false); }
         let (previous, next) = crate::route::episode_neighbours(ps);
         Self::for_item(crate::route::episode_navigation() == crate::route::EpisodeNavigation::On,
             previous, next, crate::player::intended_pos_ns(ps) >= 5_000_000_000)

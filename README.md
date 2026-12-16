@@ -18,6 +18,9 @@ interface and architecture are his work; see [credits](docs/credits.md).
 - Sign in to your Jellyfin server; several users on one TV, each with their own picture
 - Home, Continue Watching, your libraries (movies, shows, mixed and home videos) and Search
 - Plays files directly when the TV can decode them; your server converts the rest
+- Turn on **Settings → Cinema Mode** to play intros and trailers supplied by your Jellyfin
+  server when starting a movie from its details page. Use Next to skip a clip or Back to leave
+  playback. Resuming a movie skips the intros. Cinema Mode is off by default.
 - Audio the TV cannot decode (TrueHD, FLAC, LPCM) converted to Dolby Digital on the TV
 - DTS and Dolby TrueHD sent unchanged to an AV receiver or soundbar —
   [lossless audio](docs/lossless-audio.md)

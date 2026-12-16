@@ -961,6 +961,7 @@ enum RootId {
     Language,
     AutoSignIn,
     TrailerAutoplay,
+    CinemaMode,
     RootBack,
     /// One server's switch. Its key is [`PLAINTEXT_KEY_BASE`] plus its position in the section
     /// ([`root_form`] assigns it); its identity is the machine, so a rebuild keeps the row.
@@ -982,6 +983,7 @@ impl FormId for RootId {
             RootId::Language => 4,
             RootId::AutoSignIn => 5,
             RootId::TrailerAutoplay => 6,
+            RootId::CinemaMode => 11,
             RootId::Privacy => 7,
             RootId::Legal => 8,
             RootId::About => 9,
@@ -1000,6 +1002,7 @@ enum Action {
     Door,
     AutoSignIn,
     TrailerAutoplay,
+    CinemaMode,
     /// A server's "connect without encryption" switch.
     Plaintext(ServerMachineId),
 }
@@ -1013,6 +1016,7 @@ pub(crate) struct RootPage {
     session_snapshot: std::sync::Arc<crate::catalog::session::Session>,
     pending_auto: Option<(bool, nj_base::storage_worker::TypedTicket<bool>)>,
     pending_trailer: Option<(bool, nj_base::storage_worker::TypedTicket<bool>)>,
+    pending_cinema: Option<(bool, nj_base::storage_worker::TypedTicket<bool>)>,
     /// The servers the signed-in account answered nj_platform::i18n::msg::settings_plaintext_question() for, then the
     /// ones discovery offers it for and nobody has answered, by row — the `(machine_id, allowed)`
     /// each switch shows.
@@ -1031,6 +1035,7 @@ struct RootState {
     sel: RowKey,
     auto_sign_in: bool,
     trailer_autoplay: bool,
+    cinema_mode: bool,
     language: nj_platform::i18n::Preference,
     /// Each unencrypted-connection switch, in row order. Written to the canon only when there is
     /// one, so every other root's digest is unchanged.
@@ -1040,6 +1045,7 @@ struct RootState {
 impl LogicalState for RootState {
     fn write(&self, w: &mut Canon) {
         w.u32(self.sel.0).bool(self.auto_sign_in).bool(self.trailer_autoplay).str(self.language.tag());
+        if self.cinema_mode { w.bool(true); }
         if !self.plaintext.is_empty() {
             w.u32(self.plaintext.len() as u32);
             for &on in &self.plaintext {
@@ -1095,6 +1101,7 @@ struct RootInputs {
     library_count: i64,
     auto_sign_in: bool,
     trailer_autoplay: bool,
+    cinema_mode: bool,
     language: nj_platform::i18n::Preference,
     /// Unencrypted-connection switches, in row order — empty when signed out or when nobody has
     /// an answered/offered plaintext question.
@@ -1169,6 +1176,15 @@ fn root_form(inputs: &RootInputs) -> Form<RootId, Action, SettingsPage> {
                 .detail(nj_platform::i18n::msg::settings_trailers_detail())
                 .toggle(inputs.trailer_autoplay),
         )
+        .item_if(
+            signed_in,
+            RootId::CinemaMode,
+            RowKind::Toggle,
+            Action::CinemaMode,
+            Row::new(nj_platform::i18n::msg::settings_cinema_title())
+                .detail(nj_platform::i18n::msg::settings_cinema_detail())
+                .toggle(inputs.cinema_mode),
+        )
         .item(
             RootId::RootBack,
             RowKind::Nav(SettingsPage::RootBack),
@@ -1235,7 +1251,7 @@ impl RootPage {
             form: FormTable::new(super::registry::BAND),
             session_watch: Default::default(),
             session_snapshot: Default::default(),
-            pending_auto: None, pending_trailer: None,
+            pending_auto: None, pending_trailer: None, pending_cinema: None,
             plaintext_rows: Vec::new(),
             pending_plaintext: None,
             alert: PlaintextAlert::new(ALERT_GROUP, super::registry::ALERT, super::registry::ALERT + 1),
@@ -1243,7 +1259,7 @@ impl RootPage {
             state: RootState {
                 sel: RowKey(0),
                 auto_sign_in: false,
-                trailer_autoplay: true,
+                trailer_autoplay: true, cinema_mode: false,
                 language: nj_platform::i18n::Preference::System,
                 plaintext: Vec::new(),
             },
@@ -1262,16 +1278,18 @@ impl RootPage {
         let signed_in = sess.account(crate::catalog::session::current().as_ref()).signed_in;
         let auto_sign_in = self.pending_auto.as_ref().map_or_else(|| sess.auto_sign_in(), |(value, _)| *value);
         let trailer_autoplay = self.pending_trailer.as_ref().map_or_else(|| sess.trailer_autoplay(), |(value, _)| *value);
+        let cinema_mode = self.pending_cinema.as_ref().map_or_else(|| sess.cinema_mode, |(value, _)| *value);
         // Several Plex Home profiles, or several Jellyfin users kept on this television: either
         // way there is a who's-watching screen for Automatically Sign In to skip.
         let multi_user = sess.home_users.len() > 1 || crate::jf::store::roster().users.len() > 1;
         self.state.auto_sign_in = auto_sign_in;
         self.state.trailer_autoplay = trailer_autoplay;
+        self.state.cinema_mode = cinema_mode;
         self.state.language = nj_platform::i18n::saved_preference();
         let plaintext = if signed_in { self.plaintext_inputs() } else { Vec::new() };
         let form = root_form(&RootInputs {
             signed_in, multi_user, library_count: directory.pinned_count() as i64,
-            auto_sign_in, trailer_autoplay, language: self.state.language, plaintext,
+            auto_sign_in, trailer_autoplay, cinema_mode, language: self.state.language, plaintext,
         });
         let keep = self.form.selected_id().cloned();
         self.form.table.compact = false;
@@ -1402,6 +1420,14 @@ impl RootPage {
                 }
                 self.rebuild(directory);
             }
+            Action::CinemaMode => {
+                let on = !self.state.cinema_mode;
+                if let Ok(ticket) = crate::catalog::session::queue_update_ticket(move |current|
+                    (current.cinema_mode != on).then(|| { let mut next = current.clone(); next.cinema_mode = on; next })) {
+                    self.pending_cinema = Some((on, ticket));
+                }
+                self.rebuild(directory);
+            }
             Action::Plaintext(ServerMachineId(machine)) => {
                 use crate::catalog::session::PlaintextChoice;
                 let Some(on) = self.plaintext_rows.iter().find(|(m, _)| *m == machine).map(|(_, on)| *on) else {
@@ -1489,7 +1515,7 @@ impl Machine<InnerHost> for RootPage {
             }
             ScreenEvent::Tick(t) => {
                 let mut landed = self.session_watch.changed();
-                for pending in [&mut self.pending_auto, &mut self.pending_trailer] {
+                for pending in [&mut self.pending_auto, &mut self.pending_trailer, &mut self.pending_cinema] {
                     if pending.as_ref().is_some_and(|(_, ticket)| !matches!(ticket.try_recv(),
                         Err(std::sync::mpsc::TryRecvError::Empty))) {
                         // Read AFTER the receipt: the worker may have installed Locked/Blocked

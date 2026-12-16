@@ -596,6 +596,8 @@ pub struct Session {
     /// has no mute, so this is also the only sound control.
     #[serde(default = "default_true", deserialize_with = "de_soft_bool_on")]
     pub(crate) trailer_autoplay: bool,
+    #[serde(default, deserialize_with = "de_soft_bool", skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) cinema_mode: bool,
     /// **How bright the client-rendered subtitles are drawn** — white, or a rung of the grey
     /// ladder under it. Install-wide like [`Session::playback_quality`], because it answers a fact
     /// about the PANEL (an HDR picture maps graphics white to a searing level) rather than about
@@ -752,6 +754,8 @@ struct CanonicalSessionPreferences {
     last_hero_blur: Option<[[f32; 3]; 4]>,
     #[serde(default = "default_true", deserialize_with = "de_soft_bool_on")]
     trailer_autoplay: bool,
+    #[serde(default, deserialize_with = "de_soft_bool", skip_serializing_if = "std::ops::Not::not")]
+    cinema_mode: bool,
     #[serde(default, deserialize_with = "de_soft_subtitle_tone")]
     subtitle_tone: SubtitleTone,
     #[serde(default, deserialize_with = "de_soft_subtitle_size", skip_serializing_if = "is_default_subtitle_size")]
@@ -806,6 +810,7 @@ impl Default for CanonicalSessionPreferences {
             subtitle_offsets: Vec::new(),
             last_hero_blur: None,
             trailer_autoplay: true,
+            cinema_mode: false,
             subtitle_tone: SubtitleTone::White,
             subtitle_size: SubtitleSize::Medium,
             subtitle_position: SubtitlePosition::Low,
@@ -873,6 +878,7 @@ fn split_public(session: &Session) -> Result<nj_platform::storage::state::Public
         subtitle_offsets: session.subtitle_offsets.clone(),
         last_hero_blur: session.last_hero_blur,
         trailer_autoplay: session.trailer_autoplay,
+        cinema_mode: session.cinema_mode,
         subtitle_tone: session.subtitle_tone,
         subtitle_size: session.subtitle_size,
         subtitle_position: session.subtitle_position,
@@ -952,6 +958,7 @@ pub(crate) fn join_canonical(
         subtitle_offsets: preferences.subtitle_offsets,
         last_hero_blur: preferences.last_hero_blur,
         trailer_autoplay: preferences.trailer_autoplay,
+        cinema_mode: preferences.cinema_mode,
         subtitle_tone: preferences.subtitle_tone,
         subtitle_size: preferences.subtitle_size,
         subtitle_position: preferences.subtitle_position,
@@ -990,6 +997,7 @@ fn public_session(public: &nj_platform::storage::state::PublicPayload) -> Sessio
         subtitle_offsets: preferences.subtitle_offsets,
         last_hero_blur: preferences.last_hero_blur,
         trailer_autoplay: preferences.trailer_autoplay,
+        cinema_mode: preferences.cinema_mode,
         subtitle_tone: preferences.subtitle_tone,
         subtitle_size: preferences.subtitle_size,
         subtitle_position: preferences.subtitle_position,
@@ -4472,6 +4480,7 @@ fn prepare_load(read: &ReadState, mint: impl FnOnce() -> String) -> (Session, bo
             // Product default is on. `Default` for a bool is off, and this is the path that
             // writes the first file, so set it before that save.
             fresh.trailer_autoplay = true;
+            fresh.cinema_mode = false;
             fresh
         }
     };
@@ -6382,6 +6391,18 @@ mod server_key_pin_tests {
 #[cfg(test)]
 mod playback_navigation_preferences_tests {
     use super::*;
+    #[test]
+    fn cinema_mode_is_opt_in_and_round_trips() {
+        for json in ["{}", r#"{"cinema_mode":"unknown"}"#, r#"{"cinema_mode":null}"#] {
+            let session: Session = serde_json::from_str(json).unwrap();
+            assert!(!session.cinema_mode);
+            assert!(!serde_json::to_string(&session).unwrap().contains("cinema_mode"));
+        }
+        let session = Session { cinema_mode: true, ..Default::default() };
+        let saved = serde_json::to_string(&session).unwrap();
+        assert!(serde_json::from_str::<Session>(&saved).unwrap().cinema_mode);
+    }
+
     #[test]
     fn defaults_omit_and_unknown_values_preserve_the_session() {
         for raw in ["null", "42", "\"future\""] {

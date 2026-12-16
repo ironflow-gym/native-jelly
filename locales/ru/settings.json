@@ -11,6 +11,8 @@
   "settings.system.section": "Система",
   "settings.auto_sign_in.title": "Автоматический вход",
   "settings.auto_sign_in.detail": "Пропускать список профилей при запуске приложения.",
+  "settings.cinema.title": "Режим кинотеатра",
+  "settings.cinema.detail": "Заставки и трейлеры перед фильмом.",
   "settings.trailers.title": "Показывать трейлеры автоматически",
   "settings.trailers.detail": "Трейлер со звуком через некоторое время.",
   "settings.about.title": "О Native Jelly",
