@@ -31,36 +31,87 @@ pub(super) fn drain_item_menu_requests<R: super::playback::PlaybackResources>(
 }
 
 struct IntroLookup {
-    sid: crate::catalog::ServerId,
+    movie: std::sync::Arc<crate::catalog_fetch::PmsMovie>,
     page: nj_machine::machine::InstanceId,
     profile: u32,
     started: u32,
     result: std::sync::mpsc::Receiver<Vec<crate::catalog_fetch::PmsMovie>>,
 }
 
-fn cinema_eligible(movie: &crate::catalog_fetch::PmsMovie, resume_ns: i64, enabled: bool) -> bool {
-    enabled && resume_ns == 0 && movie.kind == 0 && !movie.rk.is_empty()
+/// Detail emits Item when the movie has no Home shelf card. Only promote the
+/// feature itself, never an extra or episode launched from the same page.
+fn cinema_movie(
+    play: &crate::screens::registry::PlayIntent,
+    detail: Option<&crate::metadata::Detail>,
+    resume_ns: i64,
+    enabled: bool,
+) -> Option<crate::catalog_fetch::PmsMovie> {
+    use crate::screens::registry::PlayIntent;
+    if !enabled || resume_ns != 0 { return None; }
+    match play {
+        PlayIntent::Movie(m) if m.kind == 0 && !m.rk.is_empty() => Some(m.clone()),
+        PlayIntent::Item { sid, rk, part, vcodec, acodec, title, context }
+            if context.is_empty() && !rk.is_empty() => {
+            let d = detail?;
+            if d.kind != "movie" || !crate::catalog::same_item((*sid, rk), (d.sid, &d.rk)) {
+                return None;
+            }
+            Some(crate::catalog_fetch::PmsMovie {
+                sid: *sid, rk: rk.clone(), part: part.clone(), title: title.clone(),
+                vcodec: vcodec.clone(), acodec: acodec.clone(), year: d.year as i32,
+                rating: d.rating.clone(), dur_ns: d.dur_ms.saturating_mul(1_000_000),
+                ..Default::default()
+            })
+        }
+        _ => None,
+    }
 }
 
 #[test]
 fn cinema_requires_an_enabled_fresh_movie_start() {
+    use crate::screens::registry::PlayIntent;
     let mut movie = crate::catalog_fetch::PmsMovie { rk: "12".into(), ..Default::default() };
-    assert!(cinema_eligible(&movie, 0, true));
-    assert!(!cinema_eligible(&movie, 0, false));
-    assert!(!cinema_eligible(&movie, 1, true));
+    let play = PlayIntent::Movie(movie.clone());
+    assert!(cinema_movie(&play, None, 0, true).is_some());
+    assert!(cinema_movie(&play, None, 0, false).is_none());
+    assert!(cinema_movie(&play, None, 1, true).is_none());
     movie.kind = 3;
-    assert!(!cinema_eligible(&movie, 0, true));
+    assert!(cinema_movie(&PlayIntent::Movie(movie), None, 0, true).is_none());
+}
+
+#[test]
+fn cinema_without_a_home_card_requires_the_matching_movie_detail() {
+    use crate::catalog::ServerId;
+    let sid = ServerId::from_raw(1);
+    let play = crate::screens::registry::PlayIntent::Item {
+        sid, rk: "12".into(), title: "Film".into(), part: "version-2".into(),
+        vcodec: "hevc".into(), acodec: "aac".into(), context: String::new(),
+    };
+    let mut d = crate::metadata::Detail { sid, rk: "12".into(), kind: "movie".into(), ..Default::default() };
+    let m = cinema_movie(&play, Some(&d), 0, true).unwrap();
+    assert_eq!((m.rk.as_str(), m.part.as_str(), m.vcodec.as_str()), ("12", "version-2", "hevc"));
+    assert!(cinema_movie(&play, Some(&d), 1, true).is_none());
+    assert!(cinema_movie(&play, Some(&d), 0, false).is_none());
+    assert!(cinema_movie(&play, None, 0, true).is_none());
+    d.kind = "episode".into();
+    assert!(cinema_movie(&play, Some(&d), 0, true).is_none());
+    d.kind = "movie".into();
+    d.sid = ServerId::from_raw(2);
+    assert!(cinema_movie(&play, Some(&d), 0, true).is_none());
+    d.sid = sid;
+    d.rk = "parent".into();
+    assert!(cinema_movie(&play, Some(&d), 0, true).is_none());
 }
 
 impl IntroLookup {
     fn begin(app: &App, play: &crate::screens::registry::PlayIntent, resume_ns: i64) -> Option<Self> {
-        let crate::screens::registry::PlayIntent::Movie(m) = play else { return None };
-        if !cinema_eligible(m, resume_ns, crate::catalog::session::peek().cinema_mode) {
-            return None;
-        }
+        let mut movie = cinema_movie(play, app.bridge.metadata_view().current(), resume_ns,
+            crate::catalog::session::peek().cinema_mode)?;
         let page = app.pages.top_page()?;
-        let sid = crate::route::item_sid(m.sid);
-        let rk = m.rk.clone();
+        let sid = crate::route::item_sid(movie.sid);
+        movie.sid = sid;
+        let movie = std::sync::Arc::new(movie);
+        let rk = movie.rk.clone();
         let (send, result) = std::sync::mpsc::channel();
         let profile = crate::catalog::session::current_gen();
         let started = super::clock::now();
@@ -71,7 +122,7 @@ impl IntroLookup {
                 }).collect();
                 let _ = send.send(clips);
             }
-        }).then_some(Self { sid, page, profile, started, result })
+        }).then_some(Self { movie, page, profile, started, result })
     }
 }
 
@@ -306,19 +357,15 @@ fn drain_held_feature(app: &mut App) {
             }
             Err(_) => Vec::new(),
         };
-        if let crate::screens::registry::PlayIntent::Movie(movie) = &held.play {
-            if !clips.is_empty() {
-                let mut movie = movie.clone();
-                movie.sid = lookup.sid;
-                let cinema = crate::route::Cinema {
-                    movie: std::sync::Arc::new(movie), tracks: held.tracks, clips: clips.into(), index: 0,
-                };
-                if super::playback::request_cinema_item(&mut app.player.session, &mut app.bridge, cinema) {
-                    start_playback(&mut app.player.session, &mut app.adapters.player, 0,
-                        super::playback::Origin::Here, held.hud_ms, held.ret, &mut app.pages, &mut app.bridge);
-                }
-                return;
+        if !clips.is_empty() {
+            let cinema = crate::route::Cinema {
+                movie: lookup.movie.clone(), tracks: held.tracks, clips: clips.into(), index: 0,
+            };
+            if super::playback::request_cinema_item(&mut app.player.session, &mut app.bridge, cinema) {
+                start_playback(&mut app.player.session, &mut app.adapters.player, 0,
+                    super::playback::Origin::Here, held.hud_ms, held.ret, &mut app.pages, &mut app.bridge);
             }
+            return;
         }
     }
     if !request_play_intent_with(&mut app.player.session, app.bridge.metadata_mut(), &held.play, held.resume_ns, held.tracks) {
