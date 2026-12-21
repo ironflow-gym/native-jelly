@@ -1297,6 +1297,22 @@ impl Jf<'_> {
         })
     }
 
+    /// First usable audio theme in server order. Let Jellyfin handle parent inheritance.
+    /// Call on a worker only after the detail page has admitted music for this visit.
+    pub fn theme_song_id(&self, rk: &str) -> Option<String> {
+        let item = ids::guid_of_key(rk)?;
+        let path = super::api::Q::new(format!("/Items/{item}/ThemeSongs"))
+            .s("userId", &self.user_id()?)
+            .s("inheritFromParent", "true")
+            .build();
+        let songs: QueryResult<BaseItemDto> = self.get(&path)?;
+        songs.items.into_iter().find_map(|song| {
+            let id = ids::normalize(&song.id);
+            (id.len() == 32 && id != item && song.id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+                .then_some(id)
+        })
+    }
+
     /// Cinema Mode clips in provider order. A failed lookup leaves the feature playable.
     /// Only use a known item key here: optional intros must never trigger a library sweep.
     pub fn cinema_intros(&self, rk: &str) -> Vec<crate::catalog::CinemaIntro> {

@@ -120,3 +120,36 @@ fn cinema_intros_keep_provider_order_and_fail_open() {
     assert!(jf.cinema_intros(&key(3)).is_empty());
     assert_eq!(server.seen().len(), 3);
 }
+
+#[test]
+fn theme_song_uses_parent_inheritance_and_fails_quietly() {
+    use crate::catalog::rendezvous_test_support::Rendezvous;
+
+    let _guard = nj_base::testlock::serial();
+    assert!(nj_net::net::global_init());
+    let server = Rendezvous::start(&[], |path| {
+        if path.starts_with(&format!("/Items/{}/ThemeSongs?", guid(1))) {
+            serde_json::json!({"Items": [
+                {"Id": ""}, {"Id": guid(1)}, {"Id": "../bad"}, {"Id": guid(4)}, {"Id": guid(5)}
+            ]}).to_string()
+        } else if path.starts_with(&format!("/Items/{}/ThemeSongs?", guid(2))) {
+            r#"{"Items":[]}"#.into()
+        } else {
+            "invalid JSON".into()
+        }
+    });
+    let client = crate::catalog::client_for(server.sid).unwrap();
+    let jf = client.jf().unwrap();
+    let key = |n| ids::rating_key(&guid(n));
+    assert_eq!(jf.theme_song_id(""), None);
+    assert!(server.seen().is_empty());
+    assert_eq!(jf.theme_song_id(&key(1)), Some(guid(4)));
+    assert_eq!(jf.theme_song_id(&key(2)), None);
+    assert_eq!(jf.theme_song_id(&key(3)), None);
+    let paths = server.seen();
+    assert_eq!(paths.len(), 3);
+    for path in paths {
+        assert!(path.contains("userId=user-rendezvous"));
+        assert!(path.contains("inheritFromParent=true"));
+    }
+}

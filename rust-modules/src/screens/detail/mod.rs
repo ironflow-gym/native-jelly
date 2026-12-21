@@ -14,6 +14,7 @@ mod hero;
 mod related;
 mod season;
 mod section;
+mod theme_music;
 mod trailer;
 #[cfg(test)]
 mod tests;
