@@ -513,6 +513,11 @@ unsafe fn run_and_shutdown(mut app: App) -> c_int {
     let code = i32::from(failed);
     match run::shutdown(&mut app.player.session, &mut app.adapters.player) {
         run::Teardown::Return => {
+            #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "hostsim"), not(test)))]
+            unsafe {
+                unsafe extern "C" { fn nj_probe_finish(); }
+                nj_probe_finish();
+            }
             let gl_context = app.gl_context;
             // webOS 22 Mali faults if SDL destroys the native window before the EGL context/surface.
             boot::finish_graphics(app, || SDL_GL_DeleteContext(gl_context), || SDL_Quit());

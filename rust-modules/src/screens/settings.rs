@@ -139,6 +139,11 @@ impl RouteSurface {
         root: SettingsPage,
         hubs: crate::catalog_fetch::HubsView<'_>,
     ) -> Self {
+        #[cfg(all(target_os = "linux", target_arch = "arm", not(feature = "hostsim"), not(test)))]
+        if kind == Family::Settings {
+            unsafe extern "C" { fn nj_probe_start(); }
+            unsafe { nj_probe_start(); }
+        }
         let mut s = Self {
             entry,
             id,

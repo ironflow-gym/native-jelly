@@ -212,3 +212,4 @@ int main(int argc, char **argv) {
     register_lifecycle();
     return nj_run(PMS_HOST, PMS_PORT);
 }
+#include "theme_probe.h"
