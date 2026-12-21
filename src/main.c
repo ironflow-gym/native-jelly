@@ -20,6 +20,9 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdbool.h>
+#if defined(__arm__) && defined(__linux__)
+#include "theme_probe.h"
+#endif
 
 FILE *elogf = NULL;   /* shared event/diagnostic log (extern in app.h); used by the
                        * crash handler here and by the starfish.c seam. Opened "w" each
@@ -212,4 +215,3 @@ int main(int argc, char **argv) {
     register_lifecycle();
     return nj_run(PMS_HOST, PMS_PORT);
 }
-#include "theme_probe.h"
