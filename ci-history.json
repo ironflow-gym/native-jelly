@@ -1,0 +1,5 @@
+{"updated":"2026-12-21T21:56:17Z",
+"ci":[
+{"id":50907381194,"at":"2026-12-21T21:49:43Z","sha":"680f69ad3","title":"Add Simplified and Traditional Chinese interfaces","pr":84,"jobs":{"cross-build (armv7) + artifact assertions":328,"host lint + type-checks":194,"host unit tests (hostsim)":217,"host python/shell/C gates":346,"host unit tests (default features)":264,"host checks (NOT a device gate)":5}}
+],
+"sim":[]}
