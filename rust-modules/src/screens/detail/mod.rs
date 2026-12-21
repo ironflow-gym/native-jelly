@@ -14,6 +14,8 @@ mod hero;
 mod related;
 mod season;
 mod section;
+// Exercise admission in isolation until the audio backend is wired into the detail page.
+#[cfg(test)]
 mod theme_music;
 mod trailer;
 #[cfg(test)]
